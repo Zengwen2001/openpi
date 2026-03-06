@@ -815,46 +815,48 @@ class Pi05Inference:
         diffusion_noise: torch.Tensor,
         task_prompt: str = None,
         state_tokens: np.ndarray = None,
-        input_ids: torch.Tensor = None, # 新增参数
+        input_ids: torch.Tensor = None,
     ) -> torch.Tensor:
         """
         Supports inference with either raw text prompts or pre-tokenized input_ids.
         """
-        if input_ids is not None:
-            # Case 1: Pre-tokenized input_ids provided (matches PyTorch eager behavior)
-            if self.prompt_embedding is None:
-                 raise ValueError("Input IDs provided but prompt_embedding is not initialized.")
-            
-            # Direct embedding lookup
-            # input_ids shape: [L] or [1, L]
-            if input_ids.ndim == 2:
-                input_ids = input_ids.squeeze(0)
+        with torch.cuda.nvtx.range("Pi05.forward"):
+            if input_ids is not None:
+                # Case 1: Pre-tokenized input_ids provided (matches PyTorch eager behavior)
+                if self.prompt_embedding is None:
+                        raise ValueError("Input IDs provided but prompt_embedding is not initialized.")
                 
-            prompt_embeds = self.prompt_embedding(input_ids) * self._prompt_embed_scale
-            prompt_len = int(prompt_embeds.shape[0])
-            
-        elif self.discrete_state_input:
-             # Case 2: Construct prompt from text and state (original behavior)
-            prompt_embeds, prompt_len = self.build_prompt_embeds(
-                task_prompt=task_prompt,
-                state_tokens=state_tokens
-            )
-        else:
-             # Case 3: Fixed embeddings (not common for VLA)
-            prompt_embeds = self.weights['language_embeds']
-            prompt_len = self.weights['language_embeds'].shape[0]
+                # Direct embedding lookup
+                # input_ids shape: [L] or [1, L]
+                if input_ids.ndim == 2:
+                    input_ids = input_ids.squeeze(0)
+                    
+                prompt_embeds = self.prompt_embedding(input_ids) * self._prompt_embed_scale
+                prompt_len = int(prompt_embeds.shape[0])
+                
+            elif self.discrete_state_input:
+                    # Case 2: Construct prompt from text and state (original behavior)
+                prompt_embeds, prompt_len = self.build_prompt_embeds(
+                    task_prompt=task_prompt,
+                    state_tokens=state_tokens
+                )
+            else:
+                    # Case 3: Fixed embeddings (not common for VLA)
+                prompt_embeds = self.weights['language_embeds']
+                prompt_len = self.weights['language_embeds'].shape[0]
 
-        start = self.num_views * 256
-        # Update buffer with new prompt embeddings
-        self.buffers['encoder_x'][start : start + prompt_len].copy_(prompt_embeds)
-        self.buffers['valid_encoder_len'].fill_(start + prompt_len)
-        self.buffers['decoder_rope_weights'].copy_(self.get_decoder_rope_weights(prompt_len))
-        
-        # Copy inputs
-        self.buffers['observation_images_normalized'].copy_(observation_images_normalized)
-        self.buffers['diffusion_noise'].copy_(diffusion_noise)
-        
-        # Run CUDA Graph
-        self.infer_graph.replay()
-        
-        return self.buffers['diffusion_noise']
+            start = self.num_views * 256
+            # Update buffer with new prompt embeddings
+            self.buffers['encoder_x'][start : start + prompt_len].copy_(prompt_embeds)
+            self.buffers['valid_encoder_len'].fill_(start + prompt_len)
+            self.buffers['decoder_rope_weights'].copy_(self.get_decoder_rope_weights(prompt_len))
+            
+            # Copy inputs
+            self.buffers['observation_images_normalized'].copy_(observation_images_normalized)
+            self.buffers['diffusion_noise'].copy_(diffusion_noise)
+            
+            # Run CUDA Graph
+            with torch.cuda.nvtx.range("Pi05.infer_graph.replay"):
+                self.infer_graph.replay()
+            
+            return self.buffers['diffusion_noise']

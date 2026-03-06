@@ -59,7 +59,7 @@ class Triton:
     # Path to converted checkpoint.pkl used by realtime-vla Pi05Inference.
     checkpoint: str | None = None
     device: str = "cuda"
-    num_views: int = 3
+    num_views: int = 2
     action_horizon: int = 10
     action_dim: int = 32
     tokenizer_path: str | None = None
@@ -79,7 +79,7 @@ class Args:
     default_prompt: str | None = None
 
     # Port to serve the policy on.
-    port: int = 8010
+    port: int = 8000
     # Record the policy's behavior for debugging.
     record: bool = False
 

@@ -1,0 +1,19 @@
+
+
+nsys profile \
+  --trace=cuda,nvtx \
+  --wait primary \
+  python /mnt/public/zengwen/openpi/scripts/serve_policy.py \
+    policy:checkpoint \
+    --policy.config pi05_libero \
+    --policy.dir /mnt/public/zengwen/openpi/pi_models/pi05_libero
+
+nsys profile \
+  --trace=cuda,nvtx \
+  python /mnt/public/zengwen/openpi/scripts/serve_policy.py \
+    --backend triton \
+    --port 8010 \
+    --triton.checkpoint /mnt/public/zengwen/openpi/realtime-vla/converted_checkpoint.pkl \
+    policy:checkpoint \
+    --policy.config pi05_libero \
+    --policy.dir /mnt/public/zengwen/openpi/pi_models/pi05_libero 

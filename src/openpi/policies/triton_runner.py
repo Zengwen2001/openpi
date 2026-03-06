@@ -31,10 +31,14 @@ class TritonPi05Runner:
     ) -> None:
         if not discrete_state_input:
             raise ValueError("Triton Pi05 runner requires discrete_state_input=True when using input_ids.")
+        if num_views < 1 or num_views > len(_model.IMAGE_KEYS):
+            raise ValueError(f"num_views must be in [1, {len(_model.IMAGE_KEYS)}], got: {num_views}")
 
         self._device = torch.device(device)
         self._action_horizon = action_horizon
         self._action_dim = action_dim
+        self._view_keys = tuple(_model.IMAGE_KEYS[:num_views])
+        self._trace_index = 0
 
         checkpoint = self._load_checkpoint(checkpoint_path)
         module = self._load_module(module_path)
@@ -52,11 +56,11 @@ class TritonPi05Runner:
         kwargs.pop("num_steps", None)
 
         image_dict = inputs["image"]
-        missing = [k for k in _model.IMAGE_KEYS if k not in image_dict]
+        missing = [k for k in self._view_keys if k not in image_dict]
         if missing:
             raise ValueError(f"Missing image keys for Triton runner: {missing}")
 
-        images = np.stack([self._to_normalized_image(image_dict[key]) for key in _model.IMAGE_KEYS], axis=0)
+        images = np.stack([self._to_normalized_image(image_dict[key]) for key in self._view_keys], axis=0)
         images_t = torch.from_numpy(images).to(device=self._device, dtype=torch.float32, non_blocking=True)
 
         if noise is None:
@@ -85,11 +89,12 @@ class TritonPi05Runner:
         )
 
         with torch.inference_mode():
-            actions = self._infer.forward(
-                observation_images_normalized=images_t,
-                diffusion_noise=noise_t,
-                input_ids=input_ids,
-            )
+            with torch.cuda.nvtx.range("triton_runner.sample_actions"):
+                actions = self._infer.forward(
+                    observation_images_normalized=images_t,
+                    diffusion_noise=noise_t,
+                    input_ids=input_ids,
+                )
         return actions.detach().cpu().float().numpy()
 
     def _build_input_ids(self, tokenized_prompt: np.ndarray, tokenized_prompt_mask: np.ndarray) -> torch.Tensor:

@@ -88,7 +88,8 @@ class Policy(BasePolicy):
         inputs = self._input_transform(inputs)
         if self._triton_runner is not None:
             start_time = time.monotonic()
-            actions = self._triton_runner.sample_actions(inputs, noise=noise, **self._sample_kwargs)
+            with torch.cuda.nvtx.range("policy.infer.triton"):
+                actions = self._triton_runner.sample_actions(inputs, noise=noise, **self._sample_kwargs)
             model_time = time.monotonic() - start_time
             outputs = {
                 "state": np.asarray(inputs["state"]),
@@ -120,10 +121,11 @@ class Policy(BasePolicy):
 
         observation = _model.Observation.from_dict(inputs)
         start_time = time.monotonic()
-        outputs = {
-            "state": inputs["state"],
-            "actions": self._sample_actions(sample_rng_or_pytorch_device, observation, **sample_kwargs),
-        }
+        with torch.cuda.nvtx.range("policy.infer.native"):
+            outputs = {
+                "state": inputs["state"],
+                "actions": self._sample_actions(sample_rng_or_pytorch_device, observation, **sample_kwargs),
+            }
         model_time = time.monotonic() - start_time
         if self._is_pytorch_model:
             outputs = jax.tree.map(lambda x: np.asarray(x[0, ...].detach().cpu()), outputs)

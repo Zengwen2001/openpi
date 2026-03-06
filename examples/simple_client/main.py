@@ -8,8 +8,8 @@ import time
 python examples/simple_client/main.py \
   --env LIBERO \
   --host 0.0.0.0 \
-  --port 8000 \
-  --num_steps 20
+  --port 8010 \
+  --num_steps 200
 """
 
 import numpy as np

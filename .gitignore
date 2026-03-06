@@ -189,3 +189,4 @@ checkpoints/
 examples/aloha_real/
 realtime-vla/images/
 uv.lock
+*.nsys-rep
