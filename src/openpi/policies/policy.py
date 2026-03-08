@@ -18,6 +18,21 @@ from openpi.models import model as _model
 from openpi.shared import array_typing as at
 from openpi.shared import nnx_utils
 
+def _tree_map_python(fn, obj):
+    """Tree map over dict leaves without using JAX. Used for PyTorch-only path."""
+    if isinstance(obj, dict):
+        return {k: _tree_map_python(fn, v) for k, v in obj.items()}
+    return fn(obj)
+
+
+def _copy_leaf(x):
+    """Copy a leaf for input so transforms don't modify the original obs."""
+    if isinstance(x, np.ndarray):
+        return x.copy()
+    if isinstance(x, list):
+        return [np.asarray(v).copy() if isinstance(v, (np.ndarray, list)) else v for v in x]
+    return x
+
 BasePolicy: TypeAlias = _base_policy.BasePolicy
 
 
@@ -84,7 +99,8 @@ class Policy(BasePolicy):
     @override
     def infer(self, obs: dict, *, noise: np.ndarray | None = None) -> dict:  # type: ignore[misc]
         # Make a copy since transformations may modify the inputs in place.
-        inputs = jax.tree.map(lambda x: x, obs)
+        # inputs = jax.tree.map(lambda x: x, obs)
+        inputs = _tree_map_python(_copy_leaf, obs)
         inputs = self._input_transform(inputs)
         if self._triton_runner is not None:
             start_time = time.monotonic()
@@ -107,7 +123,11 @@ class Policy(BasePolicy):
             self._rng, sample_rng_or_pytorch_device = jax.random.split(self._rng)
         else:
             # Convert inputs to PyTorch tensors and move to correct device
-            inputs = jax.tree.map(lambda x: torch.from_numpy(np.array(x)).to(self._pytorch_device)[None, ...], inputs)
+            # inputs = jax.tree.map(lambda x: torch.from_numpy(np.array(x)).to(self._pytorch_device)[None, ...], inputs)
+            inputs = _tree_map_python(
+                lambda x: torch.from_numpy(np.asarray(x)).to(self._pytorch_device)[None, ...],
+                inputs,
+            )
             sample_rng_or_pytorch_device = self._pytorch_device
 
         # Prepare kwargs for sample_actions
@@ -128,7 +148,11 @@ class Policy(BasePolicy):
             }
         model_time = time.monotonic() - start_time
         if self._is_pytorch_model:
-            outputs = jax.tree.map(lambda x: np.asarray(x[0, ...].detach().cpu()), outputs)
+            # outputs = jax.tree.map(lambda x: np.asarray(x[0, ...].detach().cpu()), outputs)
+            outputs = _tree_map_python(
+                lambda x: np.asarray(x[0, ...].detach().cpu()),
+                outputs,
+            )
         else:
             outputs = jax.tree.map(lambda x: np.asarray(x[0, ...]), outputs)
 

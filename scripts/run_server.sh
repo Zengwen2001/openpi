@@ -2,6 +2,7 @@
 
 nsys profile \
   --trace=cuda,nvtx \
+  --capture-range=cudaProfilerApi \
   --wait primary \
   python /mnt/public/zengwen/openpi/scripts/serve_policy.py \
     policy:checkpoint \
@@ -10,6 +11,9 @@ nsys profile \
 
 nsys profile \
   --trace=cuda,nvtx \
+  --capture-range=cudaProfilerApi \
+  --cuda-graph-trace=node \
+  --wait primary \
   python /mnt/public/zengwen/openpi/scripts/serve_policy.py \
     --backend triton \
     --port 8010 \

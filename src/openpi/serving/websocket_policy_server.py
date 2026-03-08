@@ -3,6 +3,7 @@ import http
 import logging
 import time
 import traceback
+import torch
 
 from openpi_client import base_policy as _base_policy
 from openpi_client import msgpack_numpy
@@ -52,13 +53,21 @@ class WebsocketPolicyServer:
         await websocket.send(packer.pack(self._metadata))
 
         prev_total_time = None
+        step_count = 0
         while True:
             try:
                 start_time = time.monotonic()
                 obs = msgpack_numpy.unpackb(await websocket.recv())
 
+                step_count += 1
+                profile = True
+                if profile and step_count == 35:
+                    logger.info("Warmup done. Starting nsys capture...")
+                    torch.cuda.cudart().cudaProfilerStart()
+
                 infer_time = time.monotonic()
                 action = self._policy.infer(obs)
+                torch.cuda.synchronize()
                 infer_time = time.monotonic() - infer_time
 
                 action["server_timing"] = {
@@ -70,6 +79,12 @@ class WebsocketPolicyServer:
 
                 await websocket.send(packer.pack(action))
                 prev_total_time = time.monotonic() - start_time
+
+                if profile and step_count == 55:
+                    logger.info("Stopping nsys capture...")
+                    torch.cuda.cudart().cudaProfilerStop()
+                    # 主动退出循环结束服务，确保 nsys 正常落盘
+                    break
 
             except websockets.ConnectionClosed:
                 logger.info(f"Connection from {websocket.remote_address} closed")
