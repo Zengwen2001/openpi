@@ -3,6 +3,9 @@ import http
 import logging
 import time
 import traceback
+import pathlib
+import torch
+
 
 from openpi_client import base_policy as _base_policy
 from openpi_client import msgpack_numpy
@@ -29,6 +32,12 @@ class WebsocketPolicyServer:
         self._host = host
         self._port = port
         self._metadata = metadata or {}
+        self._profile_dir = pathlib.Path("/mnt/public/zengwen/openpi/profile")
+        self._profile_warmup = 20
+        self._profile_active = 5
+        self._profiler: torch.profiler.profile | None = None
+        self._profiler_step = 0
+        self._profile_done = False
         logging.getLogger("websockets.server").setLevel(logging.INFO)
 
     def serve_forever(self) -> None:
@@ -57,9 +66,41 @@ class WebsocketPolicyServer:
                 start_time = time.monotonic()
                 obs = msgpack_numpy.unpackb(await websocket.recv())
 
-                infer_time = time.monotonic()
-                action = self._policy.infer(obs)
-                infer_time = time.monotonic() - infer_time
+                if self._profile_dir is not None and not self._profile_done:
+                    if self._profiler is None:
+                        self._profile_dir.mkdir(parents=True, exist_ok=True)
+                        trace_path = self._profile_dir / f"trace_{round(time.time())}.json"
+                        self._profiler = torch.profiler.profile(
+                            activities=[
+                                torch.profiler.ProfilerActivity.CPU,
+                                torch.profiler.ProfilerActivity.CUDA,
+                            ],
+                            schedule=torch.profiler.schedule(
+                                wait=0,
+                                warmup=self._profile_warmup,
+                                active=self._profile_active,
+                                repeat=1,
+                            ),
+                            on_trace_ready=lambda ctx: ctx.export_chrome_trace(str(trace_path)),
+                            record_shapes=True,
+                        )
+                        self._profiler.__enter__()
+
+                    infer_time = time.monotonic()
+                    action = self._policy.infer(obs)
+                    infer_time = time.monotonic() - infer_time
+
+                    self._profiler.step()
+                    self._profiler_step += 1
+                    if self._profiler_step >= self._profile_warmup + self._profile_active:
+                        self._profiler.__exit__(None, None, None)
+                        self._profiler = None
+                        self._profile_done = True
+                        logger.info("Profiling finished, trace written to %s", trace_path)
+                else:
+                    infer_time = time.monotonic()
+                    action = self._policy.infer(obs)
+                    infer_time = time.monotonic() - infer_time
 
                 action["server_timing"] = {
                     "infer_ms": infer_time * 1000,
