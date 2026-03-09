@@ -4,6 +4,7 @@ nsys profile \
   --trace=cuda,nvtx \
   --capture-range=cudaProfilerApi \
   --wait primary \
+  --cuda-graph-trace=node \
   python /mnt/public/zengwen/openpi/scripts/serve_policy.py \
     policy:checkpoint \
     --policy.config pi05_libero \
