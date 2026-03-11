@@ -12,6 +12,12 @@ from pi0_infer import Pi0Inference
 from openpi.training import config as _config
 from openpi.policies import policy_config as _policy_config
 
+"""
+ python /mnt/public/zengwen/openpi/realtime-vla/test.py   --model_version pi05   --triton_path /mnt/public/zengwen/openpi/jax-pkl/converted_checkpoint.pkl   --jax_path /mnt/public/zengwen/openpi/pi_jax/openpi-assets/checkpoints/pi05_libero   --norm_stats_dir /mnt/public/zengwen/openpi/pi_jax/openpi-assets/checkpoints/pi05_libero/assets/physical-intelligence/libero   --config_name pi05_libero   --prompt "do something"   --tokenizer_path /mnt/public/zengwen/openpi/paligemma-tokenizer   --discrete_state_input > pi05.log
+ python /mnt/public/zengwen/openpi/realtime-vla/test.py   --model_version pi0   --triton_path converted_checkpoint.pkl   --jax_path /mnt/public/zengwen/openpi/pi_jax/openpi-assets/checkpoints/pi0_libero   --norm_stats_dir /mnt/public/zengwen/openpi/pi_jax/openpi-assets/checkpoints/pi0_libero/assets/physical-intelligence/libero   --config_name pi0_libero   --tokenizer_path /mnt/public/zengwen/openpi/paligemma-tokenizer > pi.log
+
+"""
+
 class PiModelEvaluator:
     def __init__(self, task, model_type: str, triton_path: str, jax_path: str, norm_stats_dir:str, config_name: str, action_horizon:int = 50, state_len: int = 7, action_dim = 7, prompt: str = None, discrete_state_input: bool = True, tokenizer_path: str = None, model_version: str = "pi05"):
         self.triton_path = triton_path
@@ -221,11 +227,11 @@ def main():
     parser.add_argument('--model_type', type=str, choices=['triton', 'jax'], default='triton')
     args = parser.parse_args()
 
-    example_image_global = cv2.imread("image1.png")
-    example_image_left = cv2.imread("image2.png")
-    example_image_right = cv2.imread("image3.png")
+    example_image_global = cv2.imread("/mnt/public/zengwen/openpi/realtime-vla/image1.png")
+    example_image_left = cv2.imread("/mnt/public/zengwen/openpi/realtime-vla/image2.png")
+    example_image_right = cv2.imread("/mnt/public/zengwen/openpi/realtime-vla/image3.png")
     noise = np.random.randn(50, 32).astype(np.float32)
-    state = np.random.randn(14).astype(np.float32)
+    state = np.random.randn(32).astype(np.float32)
 
     pi_triton = PiModelEvaluator(
         task='check_consistency',
@@ -263,10 +269,10 @@ def main():
             "prompt": args.prompt
         }
         inputs_jax = {
-            "observation/cam_high": example_image_global,
-            "observation/cam_wrist_left": example_image_left,
-            "observation/cam_wrist_right": example_image_right,
-            "state": state_idx,
+            "observation/image": example_image_global,
+            "observation/wrist_image": example_image_left,
+            "observation/wrist_image_right": example_image_right,
+            "observation/state": state_idx,
             "prompt": args.prompt
         }
         result_triton = pi_triton.infer(inputs_triton, noise)

@@ -522,7 +522,6 @@ def transformer_decoder(weights, buffers, encoder_seq_len, num_steps=10):
             buffers['diffusion_noise'],
         )
 
-# 确保保留 helper 函数: pi05_model (保持不变)
 def pi05_model(weights, buffers, num_views, encoder_seq_len, num_steps=10):
     vision_encoder(weights, buffers, num_views)
     transformer_encoder(weights, buffers, encoder_seq_len)
@@ -546,16 +545,9 @@ class Pi05Inference:
         self.num_views = num_views
         self.chunk_size = chunk_size
         self.max_tokenize_len = int(max_tokenize_len)
-        
-        # 初始化 Tokenizer
         if discrete_state_input:
-            if tokenizer_path is not None:
-                self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
-            else:
-                # Fallback or strict error depending on usage
-                self.tokenizer = None 
-
-            if max_prompt_text is not None and state_dim_for_max_prompt is not None and self.tokenizer is not None:
+            self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
+            if max_prompt_text is not None and state_dim_for_max_prompt is not None:
                 self.max_prompt_len = self.estimate_max_prompt_len(
                     tokenizer=self.tokenizer,
                     task_prompt=max_prompt_text,
@@ -567,10 +559,7 @@ class Pi05Inference:
                 self.max_prompt_len = self.max_tokenize_len
         else:
             self.max_prompt_len = len(checkpoint['language_embeds'])
-
         print(f"max_prompt_len: {self.max_prompt_len}, max_tokenize_len: {self.max_tokenize_len}")
-        
-        # 权重分配 (保持不变)
         self.weights = {
             "vision_patch_embedding_w":           torch.empty(14, 14, 3, 1152,        dtype = torch.bfloat16, device = "cuda"),
             "vision_patch_embedding_b":           torch.empty(1152,                   dtype = torch.bfloat16, device = "cuda"),
@@ -619,12 +608,13 @@ class Pi05Inference:
             "decoder_final_norm_mod_w":           torch.empty(1024, 3 * 1024,         dtype=torch.bfloat16, device="cuda"), 
             "decoder_final_norm_mod_b":           torch.empty(3 * 1024,               dtype=torch.bfloat16, device="cuda"), 
             "language_embeds":                    torch.empty(len(checkpoint['language_embeds']), 2048,  dtype = torch.bfloat16, device = "cuda"),
+
+            
         }
 
         encoder_seq_len = num_views * 256 + self.max_prompt_len
         decoder_seq_len = chunk_size 
 
-        # Buffers 初始化 (保持不变)
         self.buffers = {
             'observation_images_normalized':      torch.empty(num_views, 224, 224,3,           dtype=torch.bfloat16,   device = "cuda"),
             'diffusion_noise':                    torch.empty(chunk_size, 32,                  dtype = torch.bfloat16, device = "cuda"),
@@ -662,7 +652,6 @@ class Pi05Inference:
             'gate_buf':                           torch.empty((decoder_seq_len, 1024),         dtype = torch.bfloat16, device = "cuda"),
         }
 
-        # 预计算 RoPE table
         prefix_alloc = self.num_views * 256 + self.max_prompt_len
         max_pos = (self.num_views * 256 + self.max_prompt_len - 1) + self.chunk_size
         position_ids = torch.arange(max_pos + 1, device="cuda")
@@ -673,13 +662,10 @@ class Pi05Inference:
         self._rope_table = torch.cat([k_cos[:, :, None], k_sin[:, :, None]], 2).view(-1, 256)
         self.buffers['encoder_rope_weights'].copy_(self._rope_table[:prefix_alloc])
 
-        # 加载权重
         self.buffers['valid_encoder_len'].fill_(self.num_views * 256 + 1)
         for k, v in checkpoint.items():
             if k != "embedding_weight":
                 self.weights[k].copy_(v)
-        
-        # 预计算 Time Embeddings 和 Style
         num_steps = 10
         self.weights['decoder_action_out_proj_w'] *= -1.0 / num_steps
         self.weights['decoder_action_out_proj_b'] *= -1.0 / num_steps 
@@ -752,7 +738,6 @@ class Pi05Inference:
                 device="cuda",
                 dtype=torch.bfloat16,
             )
-            # 使用 Embedding layer 的权重
             with torch.no_grad():
                 self.prompt_embedding.weight.copy_(emb_w_t)
             self._prompt_embed_scale = float(emb_w_t.shape[1] ** 0.5)
@@ -761,7 +746,14 @@ class Pi05Inference:
         self.infer_graph = torch.cuda.CUDAGraph()
         self.record_infer_graph()
 
-    def estimate_max_prompt_len(self, tokenizer, task_prompt, state_dim, max_tokenize_len, state_token_value):
+    def estimate_max_prompt_len(
+        self,
+        tokenizer: AutoTokenizer,
+        task_prompt: str,
+        state_dim: int,
+        max_tokenize_len: int = 200,
+        state_token_value: int = 255,
+    ) -> int:
         task_prompt = task_prompt.strip().replace("_", " ")
         state_str = " ".join([str(int(state_token_value))] * int(state_dim))
         full_prompt = f"Task: {task_prompt}, State: {state_str};\nAction: "
@@ -815,48 +807,20 @@ class Pi05Inference:
         diffusion_noise: torch.Tensor,
         task_prompt: str = None,
         state_tokens: np.ndarray = None,
-        input_ids: torch.Tensor = None,
     ) -> torch.Tensor:
-        """
-        Supports inference with either raw text prompts or pre-tokenized input_ids.
-        """
-        with torch.cuda.nvtx.range("Pi05.forward"):
-            if input_ids is not None:
-                # Case 1: Pre-tokenized input_ids provided (matches PyTorch eager behavior)
-                if self.prompt_embedding is None:
-                        raise ValueError("Input IDs provided but prompt_embedding is not initialized.")
-                
-                # Direct embedding lookup
-                # input_ids shape: [L] or [1, L]
-                if input_ids.ndim == 2:
-                    input_ids = input_ids.squeeze(0)
-                    
-                prompt_embeds = self.prompt_embedding(input_ids) * self._prompt_embed_scale
-                prompt_len = int(prompt_embeds.shape[0])
-                
-            elif self.discrete_state_input:
-                    # Case 2: Construct prompt from text and state (original behavior)
-                prompt_embeds, prompt_len = self.build_prompt_embeds(
-                    task_prompt=task_prompt,
-                    state_tokens=state_tokens
-                )
-            else:
-                    # Case 3: Fixed embeddings (not common for VLA)
-                prompt_embeds = self.weights['language_embeds']
-                prompt_len = self.weights['language_embeds'].shape[0]
-
-            start = self.num_views * 256
-            # Update buffer with new prompt embeddings
-            self.buffers['encoder_x'][start : start + prompt_len].copy_(prompt_embeds)
-            self.buffers['valid_encoder_len'].fill_(start + prompt_len)
-            self.buffers['decoder_rope_weights'].copy_(self.get_decoder_rope_weights(prompt_len))
-            
-            # Copy inputs
-            self.buffers['observation_images_normalized'].copy_(observation_images_normalized)
-            self.buffers['diffusion_noise'].copy_(diffusion_noise)
-            
-            # Run CUDA Graph
-            with torch.cuda.nvtx.range("Pi05.infer_graph.replay"):
-                self.infer_graph.replay()
-            
-            return self.buffers['diffusion_noise']
+        if self.discrete_state_input:
+            prompt_embeds, prompt_len = self.build_prompt_embeds(
+                task_prompt=task_prompt,
+                state_tokens=state_tokens
+            )
+        else:
+            prompt_embeds = self.weights['language_embeds']
+            prompt_len = self.weights['language_embeds'].shape[0]
+        start = self.num_views * 256
+        self.buffers['encoder_x'][start : start + prompt_len].copy_(prompt_embeds)
+        self.buffers['valid_encoder_len'].fill_(start + prompt_len)
+        self.buffers['decoder_rope_weights'].copy_(self.get_decoder_rope_weights(prompt_len))
+        self.buffers['observation_images_normalized'].copy_(observation_images_normalized)
+        self.buffers['diffusion_noise'].copy_(diffusion_noise)
+        self.infer_graph.replay()
+        return self.buffers['diffusion_noise']

@@ -60,7 +60,7 @@ class Triton:
     checkpoint: str | None = None
     device: str = "cuda"
     num_views: int = 2
-    action_horizon: int = 10
+    action_horizon: int = 50
     action_dim: int = 32
     tokenizer_path: str | None = None
     max_tokenize_len: int = 200
