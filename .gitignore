@@ -190,3 +190,6 @@ examples/aloha_real/
 realtime-vla/images/
 uv.lock
 *.nsys-rep
+paligemma-tokenizer/
+pi_jax/
+*.png

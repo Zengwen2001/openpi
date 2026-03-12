@@ -59,7 +59,7 @@ class Triton:
     # Path to converted checkpoint.pkl used by realtime-vla Pi05Inference.
     checkpoint: str | None = None
     device: str = "cuda"
-    num_views: int = 2
+    num_views: int = 3
     action_horizon: int = 10
     action_dim: int = 32
     tokenizer_path: str | None = None
